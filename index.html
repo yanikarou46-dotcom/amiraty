@@ -422,6 +422,18 @@ var PRODUCTS=D.products||[
  {id:7,n:'عباية سوداء',c:'aba',p:4500,cl:[{n:'أسود',h:'#161313'}]},
  {id:8,n:'طقم منزلي قطعتان',c:'set',p:3200,cl:[{n:'رمادي',h:'#9a9a9a'},{n:'بيج',h:'#d8c3a5'}]}
 ];
+/* ===== ربط الكتالوج بلوحة التحكم عبر Supabase REST ===== */
+function amHeaders(extra){var h={apikey:STORE.supabaseKey,'Content-Type':'application/json'};if(extra)Object.keys(extra).forEach(function(k){h[k]=extra[k]});return h}
+function amGet(path){return fetch(STORE.supabaseUrl+'/rest/v1/'+path,{headers:amHeaders()}).then(function(r){if(!r.ok)return r.text().then(function(t){throw Error('Supabase '+r.status+': '+t)});return r.json()})}
+function amLoadCatalog(){
+ if(!STORE.supabaseUrl||!STORE.supabaseKey)return Promise.resolve();
+ return Promise.all([amGet('categories?select=*&active=eq.true&order=position.asc'),amGet('products?select=*&active=eq.true&order=created_at.desc')]).then(function(rows){
+  var dbCats=rows[0]||[],dbProds=rows[1]||[];
+  if(dbCats.length)CATS=dbCats.map(function(c){return{id:c.id,n:c.name,tag:c.tagline||'',img:c.image_url||''}});
+  if(dbProds.length)PRODUCTS=dbProds.map(function(p){var imgs=Array.isArray(p.images)?p.images:[];return{id:p.id,n:p.name,c:p.category_id,p:Number(p.price)||0,cl:(Array.isArray(p.colors)?p.colors:[]).map(function(c){return{n:c.n||'',h:c.h||'#888888'}}),img:p.image_url||imgs[0]||''}});
+  render();
+ }).catch(function(e){console.error('Amirati catalogue:',e);toast('تعذر تحميل المنتجات من المتجر. تحققي من صلاحية القراءة العامة في Supabase.')});
+}
 var LIMIT=6;
 /* ===== État ===== */
 function load(k,d){try{var v=JSON.parse(localStorage.getItem(k));return v||d}catch(e){return d}}
@@ -456,8 +468,8 @@ function render(){cats();var l=list(),lim=(showAll||cat!=='all'||query)?l.length
 function goShop(){$('shop').scrollIntoView()}
 document.addEventListener('click',function(e){
  var t=e.target.closest('[data-c]');if(t){var c=t.getAttribute('data-c');cat=(t.classList.contains('cat')&&cat===c)?'all':c;showAll=false;render();if(t.tagName!=='A')goShop();return}
- t=e.target.closest('[data-fav]');if(t){e.stopPropagation();var id=+t.getAttribute('data-fav'),i=favs.indexOf(id);if(i>-1)favs.splice(i,1);else favs.push(id);save('am2_fav',favs);render();return}
- t=e.target.closest('[data-open]');if(t){openSheet(+t.getAttribute('data-open'));return}
+ t=e.target.closest('[data-fav]');if(t){e.stopPropagation();var id=t.getAttribute('data-fav'),i=favs.indexOf(id);if(i>-1)favs.splice(i,1);else favs.push(id);save('am2_fav',favs);render();return}
+ t=e.target.closest('[data-open]');if(t){openSheet(t.getAttribute('data-open'));return}
 });
 $('allBtn').onclick=function(){cat='all';query='';$('q').value='';render()};
 $('moreBtn').onclick=function(){showAll=true;render()};
@@ -529,16 +541,19 @@ function drawer(){
    d.innerHTML='<div class="cfb"><h3 id="cfT">تأكيد نهائي</h3><p>هل تريدين تأكيد هذا الطلب؟</p><div class="row"><span>الولاية</span><b>'+esc(A.W[w.value-1])+'</b></div><div class="row tot"><span>المبلغ عند الاستلام</span><span>'+A.fmt(c.s+c.d)+'</span></div><button class="btn" id="cfY" type="button">نعم، أؤكد الطلب</button><button class="btn ghost" id="cfN" type="button">لا، أراجع المعلومات</button></div>';
    document.querySelector('.drawer').appendChild(d);
    $('cfN').onclick=function(){d.remove()};
-   $('cfY').onclick=function(){d.remove();cart=[];save('am2_cart',cart);render();step='done';drawer()};$('cfY').focus()};return}
+   $('cfY').onclick=function(){var btn=$('cfY');if(btn.disabled)return;btn.disabled=true;btn.textContent='جارٍ إرسال الطلب…';
+    var order={ref:ref,customer_name:nm,phone:ph,wilaya_name:A.W[+w.value-1],commune:$('fC').value.trim(),address:ty()==='home'?$('fA').value.trim():'',delivery_type:ty(),delivery_fee:c.d,items:cart.map(function(i){return{q:i.q,n:i.n,p:i.p,s:i.s,cl:i.cl||''}}),total:c.s+c.d,status:'new',note:''};
+    fetch(STORE.supabaseUrl+'/rest/v1/orders',{method:'POST',headers:amHeaders({Prefer:'return=minimal'}),body:JSON.stringify(order)}).then(function(r){if(!r.ok)return r.text().then(function(t){throw Error('Supabase '+r.status+': '+t)});d.remove();cart=[];save('am2_cart',cart);render();step='done';drawer()}).catch(function(e){console.error('Amirati order submit:',e);btn.disabled=false;btn.textContent='نعم، أؤكد الطلب';toast('لم يُرسل الطلب. '+(e.message||'تحققي من اتصال Supabase وصلاحيات الطلبات.'))})};$('cfY').focus()};return}
  $('dT').textContent='تم استلام طلبك';
  var nm=(ST.match(/الزبونة : ([^\/\n]+)\//)||[])[1]||'',rf=ST.split('\n')[0].replace('طلب ','');
- $('dBody').innerHTML='<div class="thx"><div class="tk"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h3>شكرًا لكِ'+(nm?' '+esc(nm.trim().split(' ')[0]):'')+'! 🤍</h3><p>تم استلام طلبك بنجاح. سنتصل بك قريبًا لتأكيده وتحديد موعد التوصيل.</p><p>نشكرك على ثقتك بأميرتي، ونتمنى أن تنال القطعة إعجابك.</p><div class="ref">رقم طلبك: <b>'+esc(rf)+'</b></div></div><p class="sm">ملخص طلبك:</p><pre class="rc" id="rc"></pre><p class="note">هذه نسخة تجريبية: الطلب لا يُرسل إلى أي جهة. لاستقبال طلبات حقيقية يجب ربطه بواتساب أو بلوحة التحكم.</p>';$('rc').textContent=ST;
+ $('dBody').innerHTML='<div class="thx"><div class="tk"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h3>شكرًا لكِ'+(nm?' '+esc(nm.trim().split(' ')[0]):'')+'! 🤍</h3><p>تم استلام طلبك بنجاح. سنتصل بك قريبًا لتأكيده وتحديد موعد التوصيل.</p><p>نشكرك على ثقتك بأميرتي، ونتمنى أن تنال القطعة إعجابك.</p><div class="ref">رقم طلبك: <b>'+esc(rf)+'</b></div></div><p class="sm">ملخص طلبك:</p><pre class="rc" id="rc"></pre><p class="note">تم حفظ طلبك في المتجر. سنتواصل معك لتأكيده.</p>';$('rc').textContent=ST;
  $('dFoot').innerHTML='<button class="btn" id="cpy">نسخ الطلب</button><button class="btn ghost" id="fin">إغلاق</button>';
  $('fin').onclick=closeAll;$('cpy').onclick=function(){var b=this;(navigator.clipboard?navigator.clipboard.writeText(ST):Promise.reject()).then(function(){b.textContent='تم النسخ'}).catch(function(){b.textContent='تعذّر النسخ'});setTimeout(function(){b.textContent='نسخ الطلب'},1800)}}
 $('dBody').addEventListener('click',function(e){var q=e.target.closest('[data-q]'),r=e.target.closest('[data-rm]');
  if(q){var i=cart[+q.getAttribute('data-k')];i.q=Math.max(1,Math.min(10,i.q+ +q.getAttribute('data-q')));save('am2_cart',cart);render();drawer()}
  if(r){cart.splice(+r.getAttribute('data-rm'),1);save('am2_cart',cart);render();drawer()}});
 render();
+amLoadCatalog();
 })();
 </script>
 
